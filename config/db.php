@@ -1,4 +1,5 @@
 <?php
+date_default_timezone_set('Asia/Kolkata');
 // Laragon default settings
 $host = 'localhost';
 $db   = 'attendance_system';

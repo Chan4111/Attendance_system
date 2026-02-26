@@ -1,106 +1,131 @@
 <?php 
+session_start();
 require_once '../config/db.php'; 
 include '../includes/header.php'; 
 
-// Check if user is Super Admin (Role 1)
-if ($_SESSION['role_id'] != 1) {
-    header("Location: ../index.php");
+// Security Check: Only Super Admin (1)
+if (!isset($_SESSION['user_id']) || $_SESSION['role_id'] != 1) {
+    header("Location: ../index.php"); exit;
+}
+
+// --- 1. DELETE USER LOGIC ---
+if (isset($_GET['delete_id'])) {
+    $id_to_delete = $_GET['delete_id'];
+    
+    // Security: Super Admin khud ko delete na kar sake
+    if ($id_to_delete != $_SESSION['user_id']) {
+        $stmt = $pdo->prepare("DELETE FROM users WHERE user_id = ?");
+        if($stmt->execute([$id_to_delete])) {
+            $_SESSION['msg'] = "User deleted successfully!";
+        }
+    }
+    header("Location: manage_users.php");
     exit;
 }
 
-// 1. Total Employees Count
-$stmt = $pdo->query("SELECT COUNT(*) FROM users WHERE role_id = 3");
-$total_employees = $stmt->fetchColumn();
+// --- 2. ADD USER LOGIC ---
+if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['add_user'])) {
+    $name = trim($_POST['name']);
+    $email = trim($_POST['email']);
+    $pass = password_hash($_POST['password'], PASSWORD_BCRYPT);
+    $role = $_POST['role_id'];
 
-// 2. Today's Present Count
-$today = date('Y-m-d');
-$stmt = $pdo->prepare("SELECT COUNT(*) FROM attendance WHERE attendance_date = ? AND clock_in IS NOT NULL");
-$stmt->execute([$today]);
-$present_today = $stmt->fetchColumn();
+    $stmt = $pdo->prepare("INSERT INTO users (full_name, email, password, role_id, status) VALUES (?,?,?,?,'active')");
+    $stmt->execute([$name, $email, $pass, $role]);
+    $_SESSION['msg'] = "New User Added!";
+    header("Location: manage_users.php"); exit;
+}
 
-// 3. Pending Leaves Count
-$stmt = $pdo->query("SELECT COUNT(*) FROM leaves WHERE status = 'Pending'");
-$pending_leaves = $stmt->fetchColumn();
-
-// 4. Recent Attendance List (Latest 5)
-$stmt = $pdo->query("SELECT a.*, u.full_name FROM attendance a JOIN users u ON a.user_id = u.user_id ORDER BY a.attendance_id DESC LIMIT 5");
-$recent_attendance = $stmt->fetchAll();
+// --- 3. FETCH ALL USERS (Except Current Super Admin) ---
+$users = $pdo->query("SELECT u.*, r.role_name FROM users u JOIN roles r ON u.role_id = r.role_id WHERE u.user_id != ".$_SESSION['user_id'])->fetchAll();
 ?>
 
 <div class="container mt-4">
-    <h2 class="mb-4">Super Admin Dashboard</h2>
-
-    <!-- Quick Stats Cards -->
-    <div class="row mb-4">
-        <div class="col-md-4">
-            <div class="card bg-primary text-white shadow-sm">
-                <div class="card-body">
-                    <h5>Total Employees</h5>
-                    <h2><?php echo $total_employees; ?></h2>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card bg-success text-white shadow-sm">
-                <div class="card-body">
-                    <h5>Present Today</h5>
-                    <h2><?php echo $present_today; ?></h2>
-                </div>
-            </div>
-        </div>
-        <div class="col-md-4">
-            <div class="card bg-warning text-dark shadow-sm">
-                <div class="card-body">
-                    <h5>Pending Leaves</h5>
-                    <h2><?php echo $pending_leaves; ?></h2>
-                </div>
-            </div>
-        </div>
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h3 class="fw-bold text-dark">Manage Admins & Employees</h3>
+        <!-- Button to open Add User Modal -->
+        <button class="btn btn-primary shadow-sm rounded-pill" data-bs-toggle="modal" data-bs-target="#addUserModal">
+            <i class="bi bi-person-plus-fill me-2"></i>Add New User
+        </button>
     </div>
 
-    <div class="row">
-        <!-- Recent Activity Table -->
-        <div class="col-md-8">
-            <div class="card shadow-sm">
-                <div class="card-header bg-white"><strong>Recent Attendance Activity</strong></div>
-                <div class="card-body p-0">
-                    <table class="table table-hover mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th>Employee</th>
-                                <th>Status</th>
-                                <th>In Time</th>
-                                <th>IP Address</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach($recent_attendance as $row): ?>
-                            <tr>
-                                <td><?php echo $row['full_name']; ?></td>
-                                <td><span class="badge <?php echo ($row['status'] == 'Late') ? 'bg-danger' : 'bg-success'; ?>"><?php echo $row['status']; ?></span></td>
-                                <td><?php echo date('H:i', strtotime($row['clock_in'])); ?></td>
-                                <td><small class="text-muted"><?php echo $row['ip_address']; ?></small></td>
-                            </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
+    <?php if(isset($_SESSION['msg'])): ?>
+        <div class="alert alert-success py-2 small"><?= $_SESSION['msg']; unset($_SESSION['msg']); ?></div>
+    <?php endif; ?>
 
-        <!-- Quick Actions Sidebar -->
-        <div class="col-md-4">
-            <div class="card shadow-sm">
-                <div class="card-header bg-white"><strong>Quick Actions</strong></div>
-                <div class="card-body">
-                    <div class="d-grid gap-2">
-                        <a href="manage_users.php" class="btn btn-outline-primary text-start">Add New Employee</a>
-                        <a href="../admin/view_attendance.php" class="btn btn-outline-secondary text-start">View Detailed Reports</a>
-                        <a href="settings.php" class="btn btn-outline-dark text-start">System Configuration</a>
-                    </div>
+    <div class="card shadow-sm border-0">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light text-uppercase small fw-bold">
+                    <tr>
+                        <th class="ps-4">Full Name</th>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th class="text-center">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach($users as $u): ?>
+                    <tr>
+                        <td class="ps-4"><strong><?= $u['full_name'] ?></strong></td>
+                        <td><?= $u['email'] ?></td>
+                        <td>
+                            <span class="badge <?= ($u['role_id'] == 2) ? 'bg-info text-dark' : 'bg-secondary' ?>">
+                                <?= $u['role_name'] ?>
+                            </span>
+                        </td>
+                        <td><span class="badge bg-success">Active</span></td>
+                        <td class="text-center">
+                            <!-- DELETE BUTTON -->
+                            <a href="?delete_id=<?= $u['user_id'] ?>" 
+                               class="btn btn-sm btn-outline-danger border-0" 
+                               onclick="return confirm('Kya aap sach mein is user ko delete karna chahte hain?')">
+                                <i class="bi bi-trash3-fill"></i> Delete
+                            </a>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ADD USER MODAL (Bootstrap 5) -->
+<div class="modal fade" id="addUserModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="POST" class="modal-content border-0 shadow">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title">Create New Account</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="mb-3">
+                    <label class="small fw-bold">Full Name</label>
+                    <input type="text" name="name" class="form-control" required>
+                </div>
+                <div class="mb-3">
+                    <label class="small fw-bold">Email ID</label>
+                    <input type="email" name="email" class="form-control" required>
+                </div>
+                <div class="mb-3">
+                    <label class="small fw-bold">Login Password</label>
+                    <input type="password" name="password" class="form-control" required>
+                </div>
+                <div class="mb-2">
+                    <label class="small fw-bold">Assign Role</label>
+                    <select name="role_id" class="form-select">
+                        <option value="3">Employee (Staff)</option>
+                        <option value="2">Admin (HR Manager)</option>
+                    </select>
                 </div>
             </div>
-        </div>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" name="add_user" class="btn btn-primary">Create User</button>
+            </div>
+        </form>
     </div>
 </div>
 
